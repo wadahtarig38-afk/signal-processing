@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal Processing – Virtual Ultrasound Lab</title>
+<link rel="stylesheet" href="css/style.css">
+<style>/* standalone page: the original sidebar column is not present here */
+.layout { grid-template-columns: 1fr; }</style>
+</head>
+<body data-device="ultrasound">
+
+<header class="topbar">
+  <h1>Virtual Medical Imaging Lab</h1>
+</header>
+
+<div class="layout">
+  <main class="main">
+
+    <section class="viewer" id="viewer3d">
+      <div class="viewer-grid"></div>
+      <div class="viewer-label">
+        <strong id="viewerTitle">Select a part from the list</strong>
+        <span id="viewerHint">The 3D model will appear here</span>
+      </div>
+    </section>
+
+    <section class="panel info">
+      <h2 id="compTitle">Part Information</h2>
+      <p class="status" id="compStatus"></p>
+      <div class="info-tabs" id="infoTabs" role="tablist"></div>
+      <div class="info-body" id="infoBody"></div>
+    </section>
+
+
+    <section class="panel video-container">
+      <h2>Educational Video</h2>
+      <video id="player" controls></video>
+      <p class="video-msg" id="videoMsg">Select a part to view its video.</p>
+    </section>
+
+  </main>
+</div>
+
+<script>
+/* ===== section module (verbatim from the original project) ===== */
+const __mod = (function () {
+/* Signal Processing (group 17): original bilingual content + interactive views. Vanilla JS + Canvas, offline. */
+let root = null, viewerEl = null, raf = 0, anim = null, redraw = null, io = null, vis = true;
+const t0 = performance.now();
+const TAU = Math.PI * 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ACC = () => getComputedStyle(document.body).getPropertyValue("--accent").trim() || "#2fb8c4";
+const q = (box, id) => box.querySelector("#" + id);
+
+/* ---------- animation loop: only while mounted, on screen, and a visual is open ---------- */
+function loop(now) {
+  raf = 0;
+  if (!root || !anim || !vis) return;
+  if (!document.hidden) anim((now - t0) / 1000);
+  raf = requestAnimationFrame(loop);
+}
+function setAnim(f) {
+  anim = f;
+  if (f && !raf) raf = requestAnimationFrame(loop);
+  if (!f && raf) { cancelAnimationFrame(raf); raf = 0; }
+}
+const onResize = () => { if (redraw) redraw(); };
+
+/* ---------- original content (do not edit wording) ---------- */
+const C = {
+  title: "Signal Processing in Ultrasound Machine",
+  titleAr: "معالجة الإشارات في جهاز الموجات فوق الصوتية",
+  definition: "Signal Processing هي مجموعة من العمليات الإلكترونية والرياضية التي تتم على الإشارات الكهربائية الناتجة عن استقبال الموجات الصوتية المنعكسة من أنسجة الجسم، بهدف تحليلها واستخراج المعلومات اللازمة لتكوين صورة طبية واضحة.",
+  funcIntro: "تتمثل الوظائف الأساسية لمعالجة الإشارات في:",
+  functions: [
+    ["Signal Reception", "استقبال الإشارات الكهربائية القادمة من الـ Transducer.", "rx"],
+    ["Signal Amplification", "تضخيم الإشارات الكهربائية الضعيفة (Signal Amplification).", "amp"],
+    ["Noise Reduction", "تقليل الضوضاء والتشويش (Noise Reduction).", "filt"],
+    ["Time Gain Compensation", "تعويض ضعف الإشارة مع زيادة عمق الأنسجة (Time Gain Compensation).", "tgc"],
+    ["Beamforming", "تنظيم وتجميع الإشارات القادمة من عناصر المجس (Beamforming).", "beam"],
+    ["Echo Strength Extraction", "استخراج معلومات قوة الانعكاسات الصوتية.", "dsp"],
+    ["Image Enhancement", "تحسين جودة الصورة الطبية (Image Enhancement).", "enh"],
+    ["Data Preparation for Display", "تجهيز البيانات للعرض على الشاشة.", "scan"]
+  ],
+  wpIntro: "تتم معالجة الإشارات داخل جهاز الألتراساوند عبر سلسلة من العمليات المتتابعة:",
+  steps: [
+    ["Signal Reception", "استقبال الإشارة", "يستقبل الـ Transducer الموجات الصوتية المنعكسة من أنسجة الجسم، ويحولها إلى إشارات كهربائية باستخدام خاصية Piezoelectric Effect.", "rx"],
+    ["Amplification", "تضخيم الإشارة", "تكون الإشارات الكهربائية المستقبلة ضعيفة، لذلك يستخدم الجهاز دوائر التضخيم لزيادة قوتها وجعلها مناسبة للمعالجة.", "amp"],
+    ["Time Gain Compensation (TGC)", "تعويض الكسب مع الزمن", "تقل قوة الموجات الصوتية كلما زاد عمق اختراقها داخل الجسم، لذلك يقوم النظام بزيادة تضخيم الإشارات القادمة من الأنسجة العميقة لتعويض هذا الفقد.", "tgc"],
+    ["Filtering", "ترشيح الإشارة", "تُستخدم المرشحات الإلكترونية لتقليل الضوضاء والترددات غير المرغوبة وتحسين جودة الإشارة.", "filt"],
+    ["Analog to Digital Conversion (ADC)", "التحويل الرقمي", "يتم تحويل الإشارة الكهربائية التناظرية (Analog Signal) إلى بيانات رقمية (Digital Signal) حتى يتمكن المعالج من التعامل معها.", "adc"],
+    ["Beamforming", "تشكيل الحزمة", "يقوم النظام بتنظيم الإشارات القادمة من عناصر الـ Transducer المختلفة باستخدام تأخيرات زمنية محسوبة (Time Delays)، ثم يجمعها لتحسين تركيز الحزمة ودقة الصورة.", "beam"],
+    ["Digital Signal Processing", "المعالجة الرقمية", "يتم تحليل البيانات الرقمية واستخراج غلاف الإشارة (Envelope Detection)، ثم استخدام تقنيات مثل Log Compression لتجهيز معلومات الانعكاسات وتحديد درجات السطوع المناسبة.", "dsp"],
+    ["Scan Conversion", "تحويل بيانات المسح", "يتم تحويل بيانات المسح الصوتي إلى ترتيب هندسي مناسب لشاشة العرض، بحيث يمكن تكوين صورة طبية متكاملة.", "scan"],
+    ["Image Enhancement and Display", "تحسين الصورة وعرضها", "تُجرى عمليات تحسين الصورة وضبط التباين والسطوع، ثم تُرسل البيانات إلى الشاشة لعرض الصورة النهائية.", "disp"]
+  ],
+  compIntro: "تتكون منظومة معالجة الإشارات من مجموعة من الدوائر الإلكترونية ووحدات المعالجة، أهمها:",
+  comps: [
+    ["T/R Switch", "التبديل بين الإرسال والاستقبال", "sw"],
+    ["LNA (Low Noise Amplifier)", "تضخيم الإشارات الضعيفة", "amp"],
+    ["VGA (Variable Gain Amplifier)", "التحكم في مقدار التضخيم", "amp"],
+    ["TGC Circuit", "تعويض ضعف الإشارة مع العمق", "curve"],
+    ["Filters", "إزالة الضوضاء والترددات غير المرغوبة", "filt"],
+    ["ADC", "تحويل الإشارات التناظرية إلى رقمية", "wave"],
+    ["Beamformer", "تنظيم وتجميع الإشارات", "beam"],
+    ["FPGA", "تنفيذ عمليات المعالجة الرقمية", "chip"],
+    ["DSP", "معالجة الإشارات الرقمية", "chip"],
+    ["Memory", "تخزين البيانات مؤقتاً", "mem"],
+    ["Scan Converter", "تحويل بيانات المسح إلى صورة", "grid"],
+    ["Image Processor", "معالجة وتحسين الصورة", "img"],
+    ["Display Controller", "التحكم في عرض الصورة", "mon"]
+  ],
+  relIntro: "يرتبط نظام Signal Processing بالأجزاء الرئيسية لجهاز الألتراساوند:",
+  rels: [
+    ["Transducer", "يستقبل الموجات المنعكسة ويحولها إلى إشارات كهربائية."],
+    ["Transmitter", "يولّد نبضات الإثارة الكهربائية لإرسال الموجات الصوتية."],
+    ["Analog Front-End", "يستقبل الإشارات ويضخمها ويرشحها."],
+    ["Beamformer", "ينظم الإشارات ويجمعها."],
+    ["Main Processor", "ينفذ عمليات معالجة الإشارات والصور."],
+    ["Memory", "تخزن بيانات الصور مؤقتاً."],
+    ["Monitor", "يعرض الصورة الطبية النهائية."]
+  ],
+  faultHead: ["العطل", "السبب المحتمل", "طريقة الفحص"],
+  faults: [
+    ["Noisy Image", "وجود تشويش في الإشارة", "فحص المجس ودوائر الاستقبال", { noise: .5 }],
+    ["Low Image Brightness", "خلل في Gain أو TGC", "فحص إعدادات التضخيم", { gain: .28, tgc: () => 1 }],
+    ["Vertical Lines", "خلل في قنوات الاستقبال أو عناصر المجس", "اختبار المجس وقنوات الاستقبال", { drop: 1 }],
+    ["No Image", "خلل في المجس أو دوائر المعالجة", "فحص مسار الإشارة", { none: 1 }],
+    ["Poor Image Quality", "خلل في Beamforming أو إعدادات المعالجة", "اختبار جودة الصورة باستخدام Phantom", { blur: 6, dull: 1 }]
+  ],
+  maintHead: "خطوات الصيانة الأساسية:",
+  maint: [
+    "فحص توصيلات الـ Probe والـ Connectors.",
+    "تجربة مجس آخر متوافق وسليم.",
+    "فحص وحدة Power Supply والجهود المغذية.",
+    "فحص لوحات Analog Front-End.",
+    "فحص التوصيلات الإلكترونية بين وحدات المعالجة.",
+    "استخدام Ultrasound Phantom لاختبار جودة الصورة.",
+    "مراجعة رسائل الأخطاء (Error Logs)."
+  ],
+  refs: [
+    "Texas Instruments – Ultrasound System Signal Processing Overview.",
+    "Analog Devices – Overview of Ultrasound Imaging Systems.",
+    "Analog Devices – Ultrasound Analog Electronics Primer."
+  ],
+  conclEn: "Signal Processing is a fundamental part of the ultrasound machine. It processes the electrical signals received from the transducer, extracts useful information, and converts it into medical images displayed on the monitor.",
+  conclAr: "تُعتبر معالجة الإشارات جزءاً أساسياً من جهاز الألتراساوند، حيث تقوم بمعالجة الإشارات الكهربائية المستقبلة من المجس واستخراج المعلومات منها وتحويلها إلى صور طبية تظهر على الشاشة."
+};
+const SECTIONS = [
+  ["Definition", "التعريف", secDef], ["Function", "الوظيفة داخل الجهاز", secFunc], ["Working Principle", "مبدأ العمل", secWP],
+  ["Components", "المكونات الداخلية", secComp], ["Relationship with Other Parts", "علاقته ببقية أجزاء الجهاز", secRel],
+  ["Common Faults and Maintenance", "الأعطال الشائعة والصيانة", secFault], ["References", "المراجع العلمية", secRef]
+];
+const ar = (txt, tag = "p") => `<${tag} dir="rtl" lang="ar" class="sp-ar">${txt}</${tag}>`;
+
+/* ---------- canvas helpers ---------- */
+function fit(cv) {
+  const d = Math.min(window.devicePixelRatio || 1, 2), w = cv.clientWidth || 300, h = cv.clientHeight || 150;
+  if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+  const c = cv.getContext("2d"); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h);
+  return { c, w, h };
+}
+function grid(c, w, h) {
+  c.strokeStyle = "rgba(147,164,181,.12)"; c.lineWidth = 1; c.beginPath();
+  for (let x = 0; x < w; x += w / 10) { c.moveTo(x, 0); c.lineTo(x, h); }
+  for (let y = 0; y < h; y += h / 4) { c.moveTo(0, y); c.lineTo(w, y); }
+  c.stroke();
+}
+function tag(c, txt, x = 8, y = 16, col = "#93a4b5") { c.fillStyle = col; c.font = "12px system-ui,sans-serif"; c.textAlign = "left"; c.fillText(txt, x, y); }
+
+const REF = [[.14, 1], [.32, .7], [.5, .9], [.68, .6], [.86, .8]];
+const gauss = (x, m, s) => Math.exp(-(((x - m) / s) ** 2));
+const env0 = (x) => REF.reduce((s, [m, a]) => s + a * gauss(x, m, .025), 0);
+const rf = (x) => env0(x) * Math.sin(TAU * 70 * x);
+const att = (x) => Math.exp(-3.2 * x);
+const hash = (i, k) => { const s = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return (s - Math.floor(s)) * 2 - 1; };
+const nz = (x, t) => hash(Math.round(x * 900), Math.floor(t * 10));
+const logc = (v, dr = 40) => clamp(1 + (20 * Math.log10(Math.max(v, 1e-6))) / dr, 0, 1);
+
+/* waveform in a rectangle. modes: line | dig | env | bright */
+function wave(c, X, Y, w, h, fn, mode, t, label, o = {}) {
+  c.save(); c.beginPath(); c.rect(X, Y, w, h); c.clip(); c.translate(X, Y);
+  c.fillStyle = "#0b141c"; c.fillRect(0, 0, w, h); grid(c, w, h);
+  const col = o.col || ACC();
+  if (mode === "bright") {
+    for (let i = 0; i < w; i += 2) { const v = clamp(fn(i / w, t), 0, 1) * 255 | 0; c.fillStyle = `rgb(${v},${v},${v})`; c.fillRect(i, h * .3, 2, h * .5); }
+  } else {
+    const env = mode === "env", mid = env ? h * .88 : h / 2 + 6, A = env ? h * .68 : h * .38;
+    c.strokeStyle = col; c.lineWidth = 1.5; c.beginPath();
+    if (mode === "dig") {
+      const N = o.n || 200, L = o.levels || 32;
+      for (let k = 0; k < N; k++) { const v = Math.round(fn(k / N, t) * L / 2) / (L / 2), y = mid - v * A, x0 = k / N * w, x1 = (k + 1) / N * w; k ? c.lineTo(x0, y) : c.moveTo(x0, y); c.lineTo(x1, y); }
+      c.stroke();
+      if (o.dots) { c.fillStyle = "#e0a64a"; for (let k = 0; k < N; k++) { c.beginPath(); c.arc(k / N * w, mid - fn(k / N, t) * A, 3, 0, TAU); c.fill(); } }
+    } else { for (let i = 0; i <= w; i++) { const y = mid - fn(i / w, t) * A; i ? c.lineTo(i, y) : c.moveTo(i, y); } c.stroke(); }
+  }
+  if (label) tag(c, label);
+  c.restore();
+}
+/* two panels: side by side on wide canvases, stacked on narrow ones */
+function two(w, h, a, b) { if (w >= 520) { const W = (w - 8) / 2; a(0, 0, W, h); b(W + 8, 0, W, h); } else { const H = (h - 6) / 2; a(0, 0, w, H); b(0, H + 6, w, H); } }
+
+/* simulated B-mode image (fixed speckle) */
+const TW = 128, TH = 96; let TIS = null, off = null;
+function tissue() {
+  if (TIS) return TIS;
+  let s = 11; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  TIS = new Float32Array(TW * TH);
+  for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+    const u = x / TW, v = y / TH; let r = .2 + .55 * rnd() ** 2;
+    if (Math.abs(v - .2 - .03 * Math.sin(u * 5)) < .014) r = 1;
+    if (((u - .33) / .13) ** 2 + ((v - .48) / .1) ** 2 < 1) r *= .06;
+    if (((u - .7) / .05) ** 2 + ((v - .6) / .04) ** 2 < 1) r = 1;
+    if (Math.abs(v - .86) < .016 && u > .1 && u < .9) r = .95;
+    TIS[y * TW + x] = r;
+  }
+  return TIS;
+}
+const comp = (v) => Math.exp(2.2 * v);
+function bmode(c, X, Y, w, h, o = {}) {
+  o = Object.assign({ gain: 1, tgc: comp, noise: .04, blur: 0, drop: 0, dull: 0, none: 0 }, o);
+  if (o.none) { c.fillStyle = "#000"; c.fillRect(X, Y, w, h); return; }
+  const T = tissue();
+  if (!off) { off = document.createElement("canvas"); off.width = TW; off.height = TH; }
+  const oc = off.getContext("2d"), img = oc.createImageData(TW, TH), d = img.data;
+  for (let y = 0; y < TH; y++) {
+    const v = y / TH, g = o.gain * o.tgc(v) * Math.exp(-2.2 * v) * 1.15;
+    for (let x = 0; x < TW; x++) {
+      let r = 0;
+      if (o.blur) { let n = 0; for (let k = -o.blur; k <= o.blur; k++) { const xx = x + k; if (xx >= 0 && xx < TW) { r += T[y * TW + xx]; n++; } } r /= n; } else r = T[y * TW + x];
+      let val = Math.pow(clamp(r * g + o.noise * Math.random(), 0, 1), .75);
+      if (o.dull) val = .3 + val * .35;
+      if (o.drop && (x % 17 === 5 || x % 29 === 11)) val = x % 17 === 5 ? 1 : 0;
+      const p = (y * TW + x) * 4, b = val * 255; d[p] = b; d[p + 1] = b; d[p + 2] = b; d[p + 3] = 255;
+    }
+  }
+  oc.putImageData(img, 0, 0); c.imageSmoothingEnabled = true; c.drawImage(off, X, Y, w, h);
+}
+
+/* ---------- visual for each original stage / function ---------- */
+let SCAN = null;
+const VIS = {
+  rx: (c, w, h, t) => {
+    const p = (t % 4) / 3;
+    c.fillStyle = ACC(); c.fillRect(0, h * .15, 12, h * .7);
+    wave(c, 16, 0, w - 16, h, (x, tt) => (x < p ? .7 * rf(x) * att(x) + .01 * nz(x, tt) : 0), "line", t, "Transducer → electrical signals (Piezoelectric Effect)");
+  },
+  amp: (c, w, h, t) => two(w, h,
+    (X, Y, W, H) => wave(c, X, Y, W, H, (x, tt) => .1 * rf(x) * att(x) + .008 * nz(x, tt), "line", t, "Weak signal"),
+    (X, Y, W, H) => wave(c, X, Y, W, H, (x, tt) => .85 * rf(x) * att(x) + .03 * nz(x, tt), "line", t, "Amplification", { col: "#7fd6dd" })),
+  tgc: (c, w, h, t) => two(w, h,
+    (X, Y, W, H) => wave(c, X, Y, W, H, (x) => .85 * rf(x) * att(x), "line", t, "Depth →"),
+    (X, Y, W, H) => wave(c, X, Y, W, H, (x) => .75 * rf(x) * (att(x) + (1 - att(x)) * (.5 - .5 * Math.cos(t * 1.4))), "line", t, "Time Gain Compensation (TGC)", { col: "#7fd6dd" })),
+  filt: (c, w, h, t) => two(w, h,
+    (X, Y, W, H) => wave(c, X, Y, W, H, (x, tt) => .7 * rf(x) + .25 * nz(x, tt), "line", t, "Noise", { col: "#e0a64a" }),
+    (X, Y, W, H) => wave(c, X, Y, W, H, (x) => .7 * rf(x), "line", t, "Filtering", { col: "#7fd6dd" })),
+  adc: (c, w, h, t) => {
+    const a = (x, tt) => .6 * Math.sin(TAU * 2 * x - tt) + .25 * Math.sin(TAU * 5 * x - 2 * tt);
+    two(w, h, (X, Y, W, H) => wave(c, X, Y, W, H, a, "line", t, "Analog Signal"),
+      (X, Y, W, H) => wave(c, X, Y, W, H, a, "dig", t, "Digital Signal", { n: 32, levels: 12, dots: true, col: "#7fd6dd" }));
+  },
+  beam: (c, w, h, t) => {
+    const N = 8, ph = (t % 5) / 5, al = ph < .2 ? 0 : ph > .7 ? 1 : (ph - .2) / .5, k = al * al * (3 - 2 * al);
+    const dl = Array.from({ length: N }, (_, i) => .22 * ((i - 3.5) / 3.5) ** 2);
+    const pk = (x, m) => gauss(x, m, .05) * Math.sin(TAU * 20 * (x - m));
+    two(w, h, (X, Y, W, H) => {
+      c.save(); c.fillStyle = "#0b141c"; c.fillRect(X, Y, W, H); const rh = (H - 22) / N;
+      for (let i = 0; i < N; i++) { const yy = Y + 22 + rh * (i + .5), m = .45 + dl[i] * (1 - k);
+        c.fillStyle = ACC(); c.fillRect(X + 4, yy - 4, 8, 8); c.strokeStyle = ACC(); c.lineWidth = 1.2; c.beginPath();
+        for (let px = 0; px <= W - 18; px += 2) { const y = yy - pk(px / (W - 18), m) * rh * .42; px ? c.lineTo(X + 16 + px, y) : c.moveTo(X + 16 + px, y); } c.stroke(); }
+      tag(c, "Time Delays", X + 8, Y + 16); c.restore();
+    }, (X, Y, W, H) => wave(c, X, Y, W, H, (x) => dl.reduce((s, d) => s + pk(x, .45 + d * (1 - k)), 0) / N, "line", t, "Beamforming", { col: "#7fd6dd" }));
+  },
+  dsp: (c, w, h, t) => {
+    const s = (x) => env0(x) * (x < .5 ? 1 : .12), H = (h - 9) / 4, dr = 40;
+    wave(c, 0, 0, w, H, (x) => .9 * s(x) * Math.sin(TAU * 70 * x), "line", t, "Digital data");
+    wave(c, 0, H + 3, w, H, (x) => .9 * s(x), "env", t, "Envelope Detection");
+    wave(c, 0, 2 * H + 6, w, H, (x) => logc(s(x), dr), "env", t, "Log Compression");
+    wave(c, 0, 3 * H + 9, w, H, (x) => logc(s(x), dr), "bright", t, "");
+  },
+  scan: (c, w, h, t) => {
+    const NL = 40, NS = 56, m = (1 - Math.cos(t * .9)) / 2;
+    if (!SCAN) { const T = tissue(); SCAN = []; for (let i = 0; i < NL; i++) { const row = []; for (let j = 0; j < NS; j++) row.push(Math.pow(clamp(T[Math.floor(j / NS * TH) * TW + Math.floor(i / NL * TW)] * 1.15, 0, 1), .75) * 255 | 0); SCAN.push(row); } }
+    c.fillStyle = "#0b141c"; c.fillRect(0, 0, w, h);
+    const R = h - 28, span = 35 * Math.PI / 180, cw = w * .6 / NL, ch = R / NS + 1;
+    for (let i = 0; i < NL; i++) { const th = -span + 2 * span * i / (NL - 1);
+      for (let j = 0; j < NS; j++) { const r = j / NS * R, rx = w * .2 + i * cw, ry = 18 + r, sx = w / 2 + (r + 8) * Math.sin(th), sy = 18 + (r + 8) * Math.cos(th), b = SCAN[i][j];
+        c.fillStyle = `rgb(${b},${b},${b})`; c.fillRect(rx + (sx - rx) * m, ry + (sy - ry) * m, cw * (1 - m) + m * (2.5 + r / R * 4.5) + .6, ch); } }
+    tag(c, "Scan Conversion: scan data → display geometry", 8, 14);
+  },
+  enh: (c, w, h) => two(w, h, (X, Y, W, H) => { bmode(c, X, Y, W, H, { dull: 1, noise: .15 }); tag(c, "Before", X + 8, Y + 16, "#fff"); },
+    (X, Y, W, H) => { bmode(c, X, Y, W, H, {}); tag(c, "Image Enhancement", X + 8, Y + 16, "#fff"); }),
+  disp: (c, w, h) => {
+    const W = Math.min(w - 20, (h - 30) * 1.45), X = (w - W) / 2;
+    c.fillStyle = "#26323e"; c.fillRect(X - 8, 4, W + 16, h - 26); c.fillRect(w / 2 - 20, h - 22, 40, 10); c.fillRect(w / 2 - 50, h - 12, 100, 6);
+    bmode(c, X, 12, W, h - 42, {}); tag(c, "Display", X + 8, 28, "#fff");
+  }
+};
+const STATIC = { enh: 1, disp: 1 };   // image visuals: drawn once, no continuous rendering
+
+/* runs a visual on a canvas; returns {anim, draw} */
+function runVis(cv, key) {
+  const draw = (t = 0) => { const { c, w, h } = fit(cv); VIS[key](c, w, h, t); };
+  return STATIC[key] ? { draw, anim: null } : { draw: () => draw((performance.now() - t0) / 1000), anim: draw };
+}
+
+/* ---------- 1. Definition ---------- */
+function secDef(box) {
+  box.innerHTML = `<div class="sp-card">${ar(C.definition)}</div>
+  <div class="sp-two"><canvas id="v1"></canvas><canvas id="v2"></canvas></div>`;
+  const a = runVis(q(box, "v1"), "rx"), draw2 = () => { const { c, w, h } = fit(q(box, "v2")); bmode(c, 0, 0, w, h, {}); tag(c, "Medical image", 8, 16, "#fff"); };
+  return { anim: a.anim, draw: () => { a.draw(); draw2(); } };
+}
+
+/* ---------- 2. Function: 8 cards ---------- */
+function secFunc(box) {
+  box.innerHTML = `${ar(C.funcIntro)}<div class="sp-grid" id="g"></div><div class="sp-card"><b id="n"></b><div id="d"></div><canvas class="sp-vis" id="v"></canvas></div>`;
+  let cur = null; const g = q(box, "g");
+  const btns = C.functions.map(([n], i) => { const b = document.createElement("button"); b.innerHTML = `<span class="sp-num">${i + 1}</span><b>${n}</b>`; b.onclick = () => sel(i); g.appendChild(b); return b; });
+  const api = {};
+  function sel(i) {
+    btns.forEach((b, k) => b.classList.toggle("on", k === i)); const [n, txt, key] = C.functions[i];
+    q(box, "n").textContent = `${i + 1}. ${n}`; q(box, "d").innerHTML = ar(txt);
+    cur = runVis(q(box, "v"), key); cur.draw(); setAnim(cur.anim);
+  }
+  sel(0);
+  return { anim: cur.anim, draw: () => cur && cur.draw(), setAnimLater: true };
+}
+
+/* ---------- 3. Working principle: 9-stage interactive pathway ---------- */
+function secWP(box) {
+  box.innerHTML = `${ar(C.wpIntro)}<div class="sp-path" id="p"></div><div class="sp-prog"><span id="pr"></span></div>
+  <div class="sp-btns"><button id="prev">◀ Previous</button><button id="next">Next ▶</button><button id="play">▶ Play Full Process</button><button id="pause">❚❚ Pause</button><button id="reset">↺ Reset</button></div>
+  <div class="sp-card"><b id="n"></b><div id="d"></div><canvas class="sp-vis" id="v"></canvas></div>`;
+  const path = q(box, "p"), prog = q(box, "pr"); let sel = 0, playing = false, start = 0, cur = null;
+  const STEP = 4.5;
+  const nodes = C.steps.map((s, i) => {
+    if (i) path.appendChild(Object.assign(document.createElement("i"), { textContent: "→" }));
+    const b = document.createElement("button"); b.innerHTML = `<span class="sp-num">${i + 1}</span>${s[0]}`;
+    b.onclick = () => { stop(); show(i); }; path.appendChild(b); return b;
+  });
+  function show(i) {
+    sel = i; nodes.forEach((b, k) => { b.classList.toggle("on", k === i); b.classList.toggle("done", k < i); });
+    const [en, arT, txt, key] = C.steps[i];
+    q(box, "n").innerHTML = `${i + 1}. ${en} – <span dir="rtl" lang="ar">${arT}</span>`; q(box, "d").innerHTML = ar(txt);
+    cur = runVis(q(box, "v"), key); cur.draw(); if (!playing) prog.style.width = ((i + 1) / 9 * 100) + "%";
+    q(box, "prev").disabled = i === 0; q(box, "next").disabled = i === 8;
+  }
+  const stop = () => { playing = false; q(box, "play").classList.remove("on"); };
+  q(box, "prev").onclick = () => { stop(); show(Math.max(0, sel - 1)); };
+  q(box, "next").onclick = () => { stop(); show(Math.min(8, sel + 1)); };
+  q(box, "play").onclick = () => { playing = true; q(box, "play").classList.add("on"); start = performance.now() / 1000 - (sel === 8 ? 0 : sel) * STEP; if (sel === 8) show(0); };
+  q(box, "pause").onclick = () => { stop(); prog.style.width = ((sel + 1) / 9 * 100) + "%"; };
+  q(box, "reset").onclick = () => { stop(); show(0); };
+  show(0);
+  return {
+    anim: (t) => {
+      if (playing) {
+        const e = performance.now() / 1000 - start, k = Math.floor(e / STEP);
+        if (k > 8) { stop(); show(8); } else { if (k !== sel) show(k); prog.style.width = clamp(e / (9 * STEP) * 100, 0, 100) + "%"; }
+      }
+      nodes.forEach((b, k) => b.classList.toggle("flow", k === sel && (playing || Math.floor(t * 2) % 2 === 0)));
+      if (cur.anim) cur.anim(t);
+    },
+    draw: () => cur && cur.draw()
+  };
+}
+
+/* ---------- 4. Components ---------- */
+const IC = {
+  amp: '<path d="M10 4v20l22-10z"/><path d="M2 14h8M32 14h10"/>', sw: '<path d="M2 20h12l14-10M30 20h12"/><circle cx="14" cy="20" r="2"/><circle cx="30" cy="20" r="2"/>',
+  curve: '<path d="M2 24C14 24 22 18 42 4"/><path d="M2 26h40"/>', filt: '<path d="M2 24h8c4 0 4-18 12-18s8 18 12 18h8"/>',
+  chip: '<rect x="10" y="4" width="24" height="20" rx="2"/><path d="M14 1v3M20 1v3M26 1v3M30 1v3M14 24v3M20 24v3M26 24v3M30 24v3"/>',
+  wave: '<path d="M2 14c4-10 8-10 12 0"/><path d="M22 14h4v-6h4v10h4v-4h6"/>', beam: '<path d="M4 4v20M8 4v20M12 4v20"/><path d="M14 6l26 8-26 8"/>',
+  mem: '<rect x="4" y="6" width="36" height="16" rx="2"/><path d="M10 10v8M16 10v8M22 10v8M28 10v8M34 10v8"/>',
+  grid: '<path d="M22 4L6 24h32z"/><path d="M22 4v20M14 14h16"/>', img: '<rect x="4" y="4" width="36" height="20" rx="2"/><path d="M8 20l8-8 6 6 4-4 10 6"/>',
+  mon: '<rect x="6" y="3" width="32" height="18" rx="2"/><path d="M18 25h8M22 21v4"/>'
+};
+function secComp(box) {
+  box.innerHTML = `${ar(C.compIntro)}<div id="list"><div class="sp-grid" id="g"></div></div>
+  <div id="det" class="sp-card" hidden><button id="back">← Back to list</button><div class="sp-det"><svg viewBox="0 0 44 28" id="ic"></svg><div><b id="n"></b><div id="f"></div></div></div></div>
+  <div class="sp-table"><table><thead><tr><th>Component</th><th dir="rtl" lang="ar">Function</th></tr></thead><tbody>${C.comps.map(([n, f]) => `<tr><td>${n}</td><td dir="rtl" lang="ar">${f}</td></tr>`).join("")}</tbody></table></div>`;
+  const g = q(box, "g"), det = q(box, "det"), list = q(box, "list"); let last = -1;
+  const btns = C.comps.map(([n, , ic], i) => { const b = document.createElement("button"); b.innerHTML = `<svg viewBox="0 0 44 28">${IC[ic]}</svg><b>${n}</b>`; b.onclick = () => open(i); g.appendChild(b); return b; });
+  const rows = [...box.querySelectorAll("tbody tr")];
+  function open(i) {
+    last = i; const [n, f, ic] = C.comps[i];
+    btns.forEach((b, k) => b.classList.toggle("on", k === i)); rows.forEach((r, k) => r.classList.toggle("on", k === i));
+    q(box, "ic").innerHTML = IC[ic]; q(box, "n").textContent = n; q(box, "f").innerHTML = ar(f);
+    list.hidden = true; det.hidden = false;
+  }
+  q(box, "back").onclick = () => { det.hidden = true; list.hidden = false; if (last >= 0) btns[last].focus({ preventScroll: true }); };
+  rows.forEach((r, i) => r.onclick = () => open(i));
+  return {};
+}
+
+/* ---------- 5. Relationship diagram ---------- */
+function secRel(box) {
+  box.innerHTML = `${ar(C.relIntro)}<canvas id="cv" class="sp-diag"></canvas><div class="sp-card"><b id="n"></b><div id="d"></div></div>
+  <ul class="sp-list" dir="rtl" lang="ar">${C.rels.map(([n, d]) => `<li><b dir="ltr">${n}:</b> ${d}</li>`).join("")}</ul>`;
+  const cv = q(box, "cv"), names = C.rels.map((r) => r[0]);
+  const E = [["Transmitter", "Transducer"], ["Transducer", "Analog Front-End"], ["Analog Front-End", "Beamformer"], ["Beamformer", "Main Processor"], ["Main Processor", "Memory"], ["Main Processor", "Monitor"]];
+  const WIDE = { Transmitter: [.1, .22], Transducer: [.1, .75], "Analog Front-End": [.31, .75], Beamformer: [.52, .75], "Main Processor": [.73, .75], Memory: [.73, .22], Monitor: [.91, .75] };
+  const TALL = { Transmitter: [.3, .07], Transducer: [.3, .23], "Analog Front-End": [.3, .39], Beamformer: [.3, .55], "Main Processor": [.3, .71], Memory: [.76, .71], Monitor: [.3, .9] };
+  let sel = 0, boxes = {};
+  function pick(i) { sel = i; q(box, "n").textContent = names[i]; q(box, "d").innerHTML = ar(C.rels[i][1]); box.querySelectorAll(".sp-list li").forEach((l, k) => l.classList.toggle("on", k === i)); }
+  const draw = (t = 0) => {
+    cv.style.height = (cv.clientWidth < 560 ? 430 : 250) + "px";
+    const { c, w, h } = fit(cv), L = w < 560 ? TALL : WIDE, bw = Math.min(124, w * .4), bh = 38;
+    boxes = {}; names.forEach((n) => { const [fx, fy] = L[n]; boxes[n] = [clamp(fx * w, bw / 2 + 4, w - bw / 2 - 4), clamp(fy * h, bh / 2 + 4, h - bh / 2 - 4)]; });
+    c.lineWidth = 2; c.setLineDash([7, 6]); c.lineDashOffset = -t * 24;
+    E.forEach(([a, b]) => { const on = a === names[sel] || b === names[sel]; c.strokeStyle = on ? ACC() : "rgba(147,164,181,.45)"; c.beginPath(); c.moveTo(...boxes[a]); c.lineTo(...boxes[b]); c.stroke(); });
+    c.setLineDash([]);
+    names.forEach((n, i) => { const [x, y] = boxes[n], on = i === sel;
+      c.fillStyle = on ? ACC() : "#17212b"; c.strokeStyle = on ? "#fff" : ACC(); c.lineWidth = on ? 2 : 1.2;
+      c.beginPath(); c.roundRect ? c.roundRect(x - bw / 2, y - bh / 2, bw, bh, 8) : c.rect(x - bw / 2, y - bh / 2, bw, bh); c.fill(); c.stroke();
+      c.fillStyle = on ? "#06121a" : "#e8eef4"; c.font = "600 12px system-ui,sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(n, x, y); c.textBaseline = "alphabetic"; });
+  };
+  cv.addEventListener("pointerdown", (e) => {
+    const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, bw = Math.min(124, r.width * .4);
+    const i = names.findIndex((n) => Math.abs(boxes[n][0] - x) <= bw / 2 && Math.abs(boxes[n][1] - y) <= 19);
+    if (i >= 0) { pick(i); draw((performance.now() - t0) / 1000); }
+  });
+  box.querySelectorAll(".sp-list li").forEach((l, i) => l.onclick = () => pick(i));
+  pick(0);
+  return { anim: draw, draw: () => draw((performance.now() - t0) / 1000) };
+}
+
+/* ---------- 6. Faults and maintenance ---------- */
+const done = new Array(7).fill(false);
+function secFault(box) {
+  const [h1, h2, h3] = C.faultHead;
+  box.innerHTML = `<div class="sp-sub" id="b"></div>
+  <div class="sp-fault"><canvas id="cv"></canvas><div class="sp-card" dir="rtl" lang="ar"><p><b>${h1}:</b> <span dir="ltr" id="f1"></span></p><p><b>${h2}:</b> <span id="f2"></span></p><p><b>${h3}:</b> <span id="f3"></span></p></div></div>
+  <div class="sp-table"><table dir="rtl" lang="ar"><thead><tr><th>${h1}</th><th>${h2}</th><th>${h3}</th></tr></thead><tbody>${C.faults.map(([a, b, c]) => `<tr><td dir="ltr">${a}</td><td>${b}</td><td>${c}</td></tr>`).join("")}</tbody></table></div>
+  <h3 dir="rtl" lang="ar" class="sp-ar">${C.maintHead}</h3><div class="sp-prog"><span id="mp"></span></div><p class="sp-note" id="mt"></p>
+  <ol class="sp-check" dir="rtl" lang="ar">${C.maint.map((m, i) => `<li><label><input type="checkbox" data-i="${i}"><span>${m}</span></label></li>`).join("")}</ol>
+  <button id="rc">↺ Reset Checklist</button>`;
+  let sel = 0; const rows = [...box.querySelectorAll("tbody tr")];
+  const btns = C.faults.map(([n], i) => { const b = document.createElement("button"); b.textContent = n; b.onclick = () => pick(i); q(box, "b").appendChild(b); return b; });
+  const draw = () => { const { c, w, h } = fit(q(box, "cv")); bmode(c, 0, 0, w, h, C.faults[sel][3]); tag(c, C.faults[sel][0], 8, 16, "#ff9a9a"); };
+  function pick(i) { sel = i; btns.forEach((b, k) => b.classList.toggle("on", k === i)); rows.forEach((r, k) => r.classList.toggle("on", k === i));
+    const [a, b, c] = C.faults[i]; q(box, "f1").textContent = a; q(box, "f2").textContent = b; q(box, "f3").textContent = c; draw(); }
+  rows.forEach((r, i) => r.onclick = () => pick(i));
+  const boxes = [...box.querySelectorAll(".sp-check input")];
+  const upd = () => { const n = done.filter(Boolean).length; q(box, "mp").style.width = n / 7 * 100 + "%"; q(box, "mt").textContent = `${n} / 7`;
+    boxes.forEach((x, i) => { x.checked = done[i]; x.closest("li").classList.toggle("ok", done[i]); }); };
+  boxes.forEach((x) => x.addEventListener("change", () => { done[+x.dataset.i] = x.checked; upd(); }));
+  q(box, "rc").onclick = () => { done.fill(false); upd(); };
+  pick(0); upd();
+  return { draw };
+}
+
+/* ---------- 7. References ---------- */
+function secRef(box) {
+  box.innerHTML = `<ol class="sp-refs">${C.refs.map((r) => `<li>${r}</li>`).join("")}</ol>`;
+  return {};
+}
+
+/* ---------- mount / unmount ---------- */
+function mount(viewer) {
+  unmount(); viewerEl = viewer; viewer.classList.add("has-sp");
+  root = document.createElement("div"); root.className = "sp";
+  root.innerHTML = `<header class="sp-head"><h3>${C.title}</h3><p dir="rtl" lang="ar">${C.titleAr}</p></header>
+  <nav class="sp-tabs" role="tablist"></nav><h3 id="spH"></h3><div id="spBody"></div>
+  <section class="sp-card sp-concl"><b>الخلاصة (Conclusion)</b><p>${C.conclEn}</p>${ar(C.conclAr)}</section>`;
+  viewer.appendChild(root);
+  const tabs = root.querySelector(".sp-tabs"), body = root.querySelector("#spBody");
+  const btns = SECTIONS.map(([en, a], i) => { const b = document.createElement("button"); b.setAttribute("role", "tab"); b.innerHTML = `<span class="sp-num">${i + 1}</span>${en}<small dir="rtl" lang="ar">${a}</small>`; b.onclick = () => open(i); tabs.appendChild(b); return b; });
+  function open(i) {
+    btns.forEach((b, k) => { b.classList.toggle("on", k === i); b.setAttribute("aria-selected", k === i); });
+    root.querySelector("#spH").innerHTML = `${i + 1}. ${SECTIONS[i][0]} – <span dir="rtl" lang="ar">${SECTIONS[i][1]}</span>`;
+    setAnim(null); body.textContent = "";
+    const r = SECTIONS[i][2](body) || {}; redraw = r.draw || null; if (redraw) redraw();
+    if (!r.setAnimLater) setAnim(r.anim || null);
+  }
+  window.addEventListener("resize", onResize);
+  io = new IntersectionObserver((e) => { vis = e[0].isIntersecting; if (vis && anim && !raf) raf = requestAnimationFrame(loop); });
+  io.observe(viewer);
+  open(0);
+}
+function unmount() {
+  setAnim(null); redraw = null;
+  if (io) { io.disconnect(); io = null; }
+  window.removeEventListener("resize", onResize);
+  if (root) { root.remove(); root = null; }
+  if (viewerEl) { viewerEl.classList.remove("has-sp"); viewerEl = null; }
+}
+
+return { mount, unmount };
+})();
+
+/* ===== host code (verbatim from js/main.js) ===== */
+const $ = (id) => document.getElementById(id);
+const FIELDS = [
+  ["definition", "Definition"],
+  ["function", "Function"],
+  ["principle", "Working Principle"],
+  ["components", "Internal Components"],
+  ["relations", "Relation to Other Parts"],
+  ["faults", "Faults & Maintenance"],
+  ["images", "Images"]
+];
+const COMP = (
+{ id: 17, title: "Signal Processing", video: "signal-processing", model: "signalsim",
+          content: {
+            bidi: true,
+            tabs: [["definition", "Definition"], ["function", "Function"], ["principle", "Working Principle"], ["components", "Components"], ["relations", "Relationship with Other Parts"], ["faults", "Faults & Maintenance"], ["references", "References"]],
+            definition: "Signal Processing هي مجموعة من العمليات الإلكترونية والرياضية التي تتم على الإشارات الكهربائية الناتجة عن استقبال الموجات الصوتية المنعكسة من أنسجة الجسم، بهدف تحليلها واستخراج المعلومات اللازمة لتكوين صورة طبية واضحة.",
+            function: "تتمثل الوظائف الأساسية لمعالجة الإشارات في:\n1. استقبال الإشارات الكهربائية القادمة من الـ Transducer.\n2. تضخيم الإشارات الكهربائية الضعيفة (Signal Amplification).\n3. تقليل الضوضاء والتشويش (Noise Reduction).\n4. تعويض ضعف الإشارة مع زيادة عمق الأنسجة (Time Gain Compensation).\n5. تنظيم وتجميع الإشارات القادمة من عناصر المجس (Beamforming).\n6. استخراج معلومات قوة الانعكاسات الصوتية.\n7. تحسين جودة الصورة الطبية (Image Enhancement).\n8. تجهيز البيانات للعرض على الشاشة.",
+            principle: "تتم معالجة الإشارات داخل جهاز الألتراساوند عبر سلسلة من العمليات المتتابعة:\n1. Signal Reception – استقبال الإشارة\n2. Amplification – تضخيم الإشارة\n3. Time Gain Compensation (TGC) – تعويض الكسب مع الزمن\n4. Filtering – ترشيح الإشارة\n5. Analog to Digital Conversion (ADC) – التحويل الرقمي\n6. Beamforming – تشكيل الحزمة\n7. Digital Signal Processing – المعالجة الرقمية\n8. Scan Conversion – تحويل بيانات المسح\n9. Image Enhancement and Display – تحسين الصورة وعرضها",
+            components: "T/R Switch: التبديل بين الإرسال والاستقبال\nLNA (Low Noise Amplifier): تضخيم الإشارات الضعيفة\nVGA (Variable Gain Amplifier): التحكم في مقدار التضخيم\nTGC Circuit: تعويض ضعف الإشارة مع العمق\nFilters: إزالة الضوضاء والترددات غير المرغوبة\nADC: تحويل الإشارات التناظرية إلى رقمية\nBeamformer: تنظيم وتجميع الإشارات\nFPGA: تنفيذ عمليات المعالجة الرقمية\nDSP: معالجة الإشارات الرقمية\nMemory: تخزين البيانات مؤقتاً\nScan Converter: تحويل بيانات المسح إلى صورة\nImage Processor: معالجة وتحسين الصورة\nDisplay Controller: التحكم في عرض الصورة",
+            relations: "يرتبط نظام Signal Processing بالأجزاء الرئيسية لجهاز الألتراساوند:\nTransducer: يستقبل الموجات المنعكسة ويحولها إلى إشارات كهربائية.\nTransmitter: يولّد نبضات الإثارة الكهربائية لإرسال الموجات الصوتية.\nAnalog Front-End: يستقبل الإشارات ويضخمها ويرشحها.\nBeamformer: ينظم الإشارات ويجمعها.\nMain Processor: ينفذ عمليات معالجة الإشارات والصور.\nMemory: تخزن بيانات الصور مؤقتاً.\nMonitor: يعرض الصورة الطبية النهائية.",
+            faults: "Noisy Image: وجود تشويش في الإشارة — فحص المجس ودوائر الاستقبال\nLow Image Brightness: خلل في Gain أو TGC — فحص إعدادات التضخيم\nVertical Lines: خلل في قنوات الاستقبال أو عناصر المجس — اختبار المجس وقنوات الاستقبال\nNo Image: خلل في المجس أو دوائر المعالجة — فحص مسار الإشارة\nPoor Image Quality: خلل في Beamforming أو إعدادات المعالجة — اختبار جودة الصورة باستخدام Phantom",
+            references: "1. Texas Instruments – Ultrasound System Signal Processing Overview.\n2. Analog Devices – Overview of Ultrasound Imaging Systems.\n3. Analog Devices – Ultrasound Analog Electronics Primer."
+          } }
+);
+const state = { device: "ultrasound", comp: COMP, field: "", query: "" };
+function renderInfo() {
+  const c = state.comp;
+  $("viewerTitle").textContent = c ? c.title : "Select a part from the list";
+  if (!(c && c.model)) $("viewerHint").textContent = c ? "3D model (Three.js) placeholder for this part" : "The 3D model will appear here";
+  $("compTitle").textContent = c ? c.title : "Part Information";
+  $("compStatus").textContent = c && c.confirmed === false ? "Note: this topic needs confirmation from the original groups list." : "";
+
+  const tabs = $("infoTabs");
+  tabs.textContent = "";
+  const body = $("infoBody");
+  body.textContent = "";
+
+  if (!c) {
+    body.innerHTML = '<p class="empty">Select a part from the list to view its definition, function, and working principle.</p>';
+    return;
+  }
+  ((c.content && c.content.tabs) || FIELDS).forEach(([key, label]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.className = key === state.field ? "active" : "";
+    b.onclick = () => { state.field = key; renderInfo(); };
+    tabs.appendChild(b);
+  });
+
+  const value = c.content && c.content[state.field];
+  if (state.field === "images" && value && value.length) {
+    value.forEach((src) => { const i = document.createElement("img"); i.src = src; i.alt = c.title; body.appendChild(i); });
+  } else if (value && typeof value === "object" && typeof value.html === "string") {
+    const d = document.createElement("div");
+    d.innerHTML = value.html;
+    if (c.content.dir) { d.dir = c.content.dir; d.style.textAlign = "left"; }
+    body.appendChild(d);
+  } else if (value && typeof value === "string") {
+    const p = document.createElement("p");
+    p.textContent = value;
+    if (c.content.dir) { p.dir = c.content.dir; p.style.textAlign = "left"; }
+    if (c.content.bidi) p.className = "bidi";
+    body.appendChild(p);
+  } else {
+    body.innerHTML = '<p class="empty">Content is being prepared by the responsible group.</p>';
+  }
+  if (c.content && c.content.onRender) c.content.onRender(body, state.field);
+}
+
+state.field = ((COMP.content && COMP.content.tabs) || FIELDS)[0][0];
+renderInfo();
+
+__mod.mount($("viewer3d"));
+</script>
+</body>
+</html>
